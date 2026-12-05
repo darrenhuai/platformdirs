@@ -470,12 +470,17 @@ class Unix(XDGMixin, _UnixDefaults):
         if sys.platform == "win32" or self._use_site:
             return super()._find_runtime_files(name)
 
-        def checked(lookup: PlatformDirsABC) -> Iterator[Path]:
+        def checked(lookup: Unix) -> Iterator[Path]:
             temp = None
             with suppress(FileNotFoundError, PermissionError):
                 temp = _temp_runtime_fallback()
             xdg = xdg_dir("XDG_RUNTIME_DIR")
-            for directory in lookup.iter_runtime_paths():
+            directories = [*lookup.iter_runtime_paths()]
+            if xdg and not os.path.isdir(xdg):  # ruff:ignore[os-path-isdir]  # Path.is_dir raises on inaccessible paths before Python 3.14
+                # Placement falls back here if it cannot create the missing override.
+                with suppress(FileNotFoundError, PermissionError):
+                    directories.append(Path(lookup._join_app_name_and_version(lookup._default_runtime_dir())))
+            for directory in dict.fromkeys(directories):
                 if temp and directory == Path(self._join_app_name_and_version(temp)):
                     # Older releases created this directory with mode 0755.
                     if not runtime_base_problem(temp, missing_ok=False, mode_check="legacy"):

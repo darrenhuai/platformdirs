@@ -1096,6 +1096,59 @@ def test_find_runtime_file_below_rejected_xdg(runtime_temp_dir: Path, monkeypatc
 
 
 @_POSIX_ONLY
+@pytest.mark.usefixtures("runtime_uid")
+@pytest.mark.parametrize("ensure_exists", [pytest.param(False, id="lookup"), pytest.param(True, id="ensure-exists")])
+def test_place_and_find_runtime_file_after_fallback(
+    session_dir: Path, temp_dir: Path, monkeypatch: pytest.MonkeyPatch, ensure_exists: bool
+) -> None:
+    mkdir = Path.mkdir
+
+    def deny_override(path: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False) -> None:
+        if path == session_dir:
+            raise PermissionError
+        mkdir(path, mode=mode, parents=parents, exist_ok=exist_ok)
+
+    monkeypatch.setattr(Path, "mkdir", deny_override)
+    with pytest.warns(RuntimeDirWarning):
+        placed = Unix("app").place_runtime_file("state")
+    assert placed == temp_dir / "app/state"
+    placed.touch()
+    dirs = Unix("app", ensure_exists=ensure_exists)
+    assert (dirs.find_runtime_file("state"), dirs.find_runtime_files("state")) == (placed, [placed])
+
+
+@_POSIX_ONLY
+@pytest.mark.usefixtures("session_dir")
+@pytest.mark.parametrize("kind", ["private", "symlink"])
+def test_search_skips_planted_fallback_of_missing_xdg(temp_dir: Path, foreign: set[Path], kind: str) -> None:
+    _create(temp_dir, kind)
+    foreign.add(temp_dir)
+    (temp_dir / "app").mkdir()
+    (temp_dir / "app/state").touch()
+    assert (Unix("app").find_runtime_file("state"), Unix("app").find_runtime_files("state")) == (None, [])
+
+
+@_POSIX_ONLY
+@pytest.mark.usefixtures("session_dir")
+@pytest.mark.parametrize("mode", [pytest.param(0o770, id="group-writable"), pytest.param(0o777, id="world-writable")])
+def test_search_skips_writable_fallback_of_missing_xdg(temp_dir: Path, mode: int) -> None:
+    (temp_dir / "app").mkdir(parents=True)
+    temp_dir.chmod(mode)
+    (temp_dir / "app/state").touch()
+    assert (Unix("app").find_runtime_file("state"), Unix("app").find_runtime_files("state")) == (None, [])
+
+
+@_POSIX_ONLY
+@pytest.mark.usefixtures("runtime_uid")
+@pytest.mark.filterwarnings("ignore::platformdirs.RuntimeDirWarning")
+def test_find_runtime_files_lists_fallback_once(session_dir: Path) -> None:
+    _create(session_dir, "file")
+    placed = Unix("app").place_runtime_file("state")
+    placed.touch()
+    assert Unix("app").find_runtime_files("state") == [placed]
+
+
+@_POSIX_ONLY
 @pytest.mark.usefixtures("runtime_temp_dir")
 def test_find_runtime_file_in_system_fallback_below_xdg(
     default_dir: Path, system_root: Path, runtime_uid: int, monkeypatch: pytest.MonkeyPatch
